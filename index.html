@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>設施選址 Facility Location｜p-median／UFL 貪婪＋交換搜尋與下界</title>
+<meta name="description" content="在合成需求地圖（範例資料）上解 p-median 與無容量限制設施選址（UFL）：greedy-add、swap 區域搜尋、多起點、對偶上升與 Lagrangian 下界、精確解差距。">
+<style>
+:root{--bg:#0d141b;--panel:#16212c;--panel2:#1d2c3a;--ink:#e8f0f6;--mut:#93a9bc;--acc:#4cc2ff;--acc2:#ffd166;--bad:#ff7b72;--line:#2a3d4f;--radius:14px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;line-height:1.55}
+header{padding:22px 16px 8px;max-width:1080px;margin:auto}
+h1{font-size:1.55rem;margin:0 0 4px}
+h1 .en{color:var(--acc);font-size:1rem;font-weight:600;letter-spacing:.04em}
+.sub{color:var(--mut);margin:0;font-size:.92rem}
+main{max-width:1080px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+.card h2{font-size:1.05rem;margin:0 0 10px;color:var(--acc)}
+.grid{display:grid;gap:14px}
+@media(min-width:860px){.grid.main{grid-template-columns:330px 1fr}.grid.two{grid-template-columns:1fr 1fr}}
+label{display:block;font-size:.85rem;color:var(--mut);margin:10px 0 2px}
+label b{color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+input[type=number]{width:96px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:7px 14px;cursor:pointer;font-size:.88rem}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);color:#06222f;border-color:var(--acc);font-weight:700}
+canvas{width:100%;height:auto;display:block;background:#0a1016;border:1px solid var(--line);border-radius:10px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px}
+.kpi{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px}
+.kpi .v{font-size:1.22rem;font-weight:800;color:var(--acc);font-variant-numeric:tabular-nums}
+.kpi .k{font-size:.76rem;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:.86rem;font-variant-numeric:tabular-nums}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:600}
+.note{font-size:.86rem;color:var(--mut)}
+.note b{color:var(--ink)}
+.tag{display:inline-block;background:#3a2f12;color:var(--acc2);border:1px solid #6b5716;border-radius:999px;padding:1px 10px;font-size:.78rem;font-weight:700}
+footer{max-width:1080px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.8rem}
+code{background:var(--panel2);padding:1px 6px;border-radius:6px}
+.chk{display:flex;gap:6px;align-items:center;font-size:.86rem;color:var(--mut);margin:8px 0 0}
+</style>
+</head>
+<body>
+<header>
+<h1>設施選址 <span class="en">FACILITY LOCATION</span></h1>
+<p class="sub">在合成需求地圖上解 <b>p-median</b>（開 p 間設施、最小化加權運輸距離）與 <b>UFL</b>（無容量限制：固定開設成本＋運輸成本），用 greedy-add 建構、swap 區域搜尋改進，並以對偶下界證明解的品質。 <span class="tag">範例資料（合成）</span></p>
+</header>
+<main>
+<div class="grid main">
+<section class="card" aria-label="參數">
+<h2>問題設定</h2>
+<div class="row" role="group" aria-label="模型">
+<button id="btnPMedian" class="on">p-median（固定 p 間）</button>
+<button id="btnUFL">UFL（固定成本）</button>
+</div>
+<label>需求點數 n <b id="vN">70</b></label>
+<input type="range" id="inN" min="20" max="140" step="5" value="70">
+<label>候選設施點 m <b id="vM">15</b></label>
+<input type="range" id="inM" min="8" max="24" step="1" value="15">
+<label id="labP">開設間數 p <b id="vP">4</b></label>
+<input type="range" id="inP" min="1" max="10" step="1" value="4">
+<label id="labF">固定開設成本基準 f <b id="vF">260</b>（每點 ±40% 隨機）</label>
+<input type="range" id="inF" min="40" max="900" step="20" value="260">
+<label>運輸費率（每單位需求 × 每公里）<b id="vRate">1.0</b></label>
+<input type="range" id="inRate" min="0.4" max="2.4" step="0.2" value="1">
+<label>服務半徑 R（覆蓋率統計）<b id="vR">18</b> km</label>
+<input type="range" id="inR" min="5" max="45" step="1" value="18">
+<label for="inSeed">隨機種子 seed</label>
+<div class="row">
+<input type="number" id="inSeed" value="42" min="1" max="999999">
+<button id="btnRegen">重新產生地圖</button>
+<button id="btnRandomSeed">隨機種子</button>
+</div>
+<label class="chk"><input type="checkbox" id="chkLines" checked> 顯示指派連線</label>
+<label class="chk"><input type="checkbox" id="chkMulti" checked> 多起點重啟（greedy＋隨機起點取最佳）</label>
+<p class="note" id="instNote"></p>
+</section>
+
+<section class="card" aria-label="地圖">
+<h2>需求地圖與指派（範例資料）</h2>
+<canvas id="cvMap" width="720" height="600"></canvas>
+<p class="note">圓點＝需求點（大小∝需求量，顏色＝指派到的設施）；菱形＝已開設施（編號為候選點索引）；小十字＝未開候選點。地圖為 100×100 km 合成平面，需求呈群聚分布，距離為歐氏距離。</p>
+</section>
+</div>
+
+<section class="card" aria-label="結果">
+<h2>求解結果與品質證明</h2>
+<div class="kpis">
+<div class="kpi"><div class="v" id="kObj">–</div><div class="k">最佳目標值（上界 UB）</div></div>
+<div class="kpi"><div class="v" id="kLB">–</div><div class="k" id="kLBName">下界 LB</div></div>
+<div class="kpi"><div class="v" id="kGap">–</div><div class="k">最佳性差距 (UB−LB)/UB</div></div>
+<div class="kpi"><div class="v" id="kExact">–</div><div class="k">精確解（枚舉，小規模時）</div></div>
+<div class="kpi"><div class="v" id="kOpen">–</div><div class="k">開設設施</div></div>
+<div class="kpi"><div class="v" id="kCover">–</div><div class="k">半徑 R 內需求覆蓋率</div></div>
+<div class="kpi"><div class="v" id="kAvgD">–</div><div class="k">加權平均距離</div></div>
+<div class="kpi"><div class="v" id="kMaxD">–</div><div class="k">最大指派距離</div></div>
+</div>
+<p class="note" id="solveNote"></p>
+<div class="grid two">
+<div>
+<h2 style="margin-top:8px">搜尋軌跡</h2>
+<canvas id="cvHist" width="520" height="280"></canvas>
+<p class="note">greedy-add 每加一間、swap 每交換一次的目標值。swap 用「最近／次近距離」做 O(n) 增量評估，只接受嚴格改進，保證單調下降至 1-swap 區域最佳。</p>
+</div>
+<div>
+<h2 style="margin-top:8px">各設施負載</h2>
+<div style="overflow-x:auto">
+<table>
+<thead><tr><th>設施</th><th>指派需求量</th><th>需求點數</th><th>平均距離</th><th>固定成本</th></tr></thead>
+<tbody id="loadBody"></tbody>
+</table>
+</div>
+</div>
+</div>
+</section>
+
+<section class="card" aria-label="方法">
+<h2>演算法與下界</h2>
+<p class="note"><b>Greedy-add</b>：從空集合開始，每次加入使目標下降最多的候選點（p-median 加滿 p 間；UFL 加到不再改進為止）。<b>Swap 區域搜尋</b>：反覆嘗試「關一間、開一間」（UFL 另含純加入／純關閉），取最佳改進直到無任何單步能改進——此時是 1-swap 區域最佳，但不保證全域最佳，所以再加<b>多起點</b>隨機重啟。</p>
+<p class="note"><b>下界（證明解多好）</b>：UFL 的 LP 對偶是 max Σα<sub>i</sub>，s.t. Σ<sub>i</sub>max(0, α<sub>i</sub>−c<sub>ij</sub>) ≤ f<sub>j</sub>。本頁以<b>對偶上升（dual ascent）</b>逐一把每個 α<sub>i</sub> 抬到任一設施的對偶約束吃緊為止，維持對偶可行，故 Σα<sub>i</sub> 是合法下界。p-median 則用 <b>Lagrangian 鬆弛</b>：對乘子 λ≥0，把「恰開 p 間」鬆弛成每間收 λ 的 UFL，其對偶下界減 λp 即 p-median 下界，再對 λ 做格點搜尋取最大。小規模時另以枚舉求精確解對照。</p>
+</section>
+</main>
+<footer>
+<p><b>免責聲明：</b>地圖、需求量與成本皆為程式以種子隨機產生的<b>範例資料（合成）</b>，非真實地理或市場資料；模型假設歐氏直線距離、無容量限制、單一產品與靜態需求。實際選址須納入路網距離、容量、競爭、法規與財務評估，本頁結果僅供教學與方法演示。</p>
+</footer>
+<script>
+"use strict";
+/* ============ 核心演算法（純函數，可獨立測試） ============ */
+/* 種子隨機數 mulberry32 */
+function mulberry32(seed){
+  let a=seed>>>0;
+  return function(){
+    a|=0;a=a+0x6D2B79F5|0;
+    let t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;
+    return((t^t>>>14)>>>0)/4294967296;
+  };
+}
+function gauss(rng){ /* Box-Muller */
+  let u=0,v=0;while(!u)u=rng();while(!v)v=rng();
+  return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);
+}
+/* 合成實例：群聚需求 + 候選點（範例資料） */
+function genInstance(seed,nDemand,nCand){
+  const rng=mulberry32(seed);
+  const K=Math.max(2,Math.round(nCand/4));
+  const centers=Array.from({length:K},()=>({x:12+76*rng(),y:12+76*rng()}));
+  const demand=[];
+  for(let i=0;i<nDemand;i++){
+    let x,y;
+    if(rng()<0.82){const c=centers[Math.floor(rng()*K)];
+      x=c.x+gauss(rng)*9;y=c.y+gauss(rng)*9;}
+    else{x=100*rng();y=100*rng();}
+    x=Math.min(98,Math.max(2,x));y=Math.min(98,Math.max(2,y));
+    const w=Math.round((1+9*Math.pow(rng(),2))*10)/10; /* 偏態需求量 1..10 */
+    demand.push({x,y,w});
+  }
+  const cand=[];
+  for(let j=0;j<nCand;j++){
+    let x,y;
+    if(j<K){x=centers[j].x+gauss(rng)*4;y=centers[j].y+gauss(rng)*4;}
+    else{x=6+88*rng();y=6+88*rng();}
+    cand.push({x:Math.min(98,Math.max(2,x)),y:Math.min(98,Math.max(2,y)),
+      fMul:0.6+0.8*rng()});
+  }
+  return{seed,demand,cand,centers};
+}
+/* 成本矩陣 C[i][j] = w_i * dist(i,j) * rate；另回傳距離矩陣 D */
+function costMatrix(inst,rate){
+  const C=[],D=[];
+  for(const d of inst.demand){
+    const crow=[],drow=[];
+    for(const c of inst.cand){
+      const dist=Math.hypot(d.x-c.x,d.y-c.y);
+      drow.push(dist);crow.push(d.w*dist*rate);
+    }
+    C.push(crow);D.push(drow);
+  }
+  return{C,D};
+}
+/* 目標值：open 為設施索引陣列；f=null 為 p-median，否則加固定成本 */
+function objective(C,open,f){
+  if(!open.length)return Infinity;
+  let s=0;
+  if(f)for(const j of open)s+=f[j];
+  for(let i=0;i<C.length;i++){
+    let m=Infinity;for(const j of open)if(C[i][j]<m)m=C[i][j];
+    s+=m;
+  }
+  return s;
+}
+/* 每個需求的最近/次近設施與成本（swap 增量評估用） */
+function nearestInfo(C,open){
+  return C.map(row=>{
+    let b1=Infinity,b2=Infinity,j1=-1;
+    for(const j of open){
+      const c=row[j];
+      if(c<b1){b2=b1;b1=c;j1=j;}else if(c<b2)b2=c;
+    }
+    return{j1,d1:b1,d2:b2};
+  });
+}
+/* Greedy-add：p 模式加滿 p 間；UFL（p=null, 給 f）加到不再改進 */
+function greedyAdd(C,p,f){
+  const m=C[0].length,open=[],history=[];
+  let cur=Infinity;
+  const target=p==null?m:Math.min(p,m);
+  while(open.length<target){
+    let bestJ=-1,bestObj=Infinity;
+    for(let j=0;j<m;j++){
+      if(open.includes(j))continue;
+      const o=objective(C,open.concat(j),f);
+      if(o<bestObj-1e-12){bestObj=o;bestJ=j;}
+    }
+    if(bestJ<0)break;
+    if(p==null&&bestObj>=cur-1e-12)break; /* UFL 不再改進就停 */
+    open.push(bestJ);cur=bestObj;
+    history.push({added:bestJ,obj:cur,open:open.slice()});
+  }
+  return{open,objective:cur,history};
+}
+/* Swap 區域搜尋（最佳改進）：p-median 做 1-1 交換；UFL 另含加入/關閉 */
+function swapLocalSearch(C,open0,f,maxIter){
+  const m=C[0].length;
+  let open=open0.slice(),cur=objective(C,open,f);
+  const history=[{obj:cur,open:open.slice(),move:"start"}];
+  const limit=maxIter||200;
+  for(let iter=0;iter<limit;iter++){
+    const info=nearestInfo(C,open);
+    const openSet=new Set(open);
+    let bestDelta=-1e-9,bestMove=null;
+    /* 交換：關 a 開 b。增量：需求 i 新成本 =
+       nearest 不是 a 時 min(d1,C[i][b])，是 a 時 min(d2,C[i][b]) */
+    for(const a of open)for(let b=0;b<m;b++){
+      if(openSet.has(b))continue;
+      let delta=f?f[b]-f[a]:0;
+      for(let i=0;i<C.length;i++){
+        const inf=info[i];
+        const nc=inf.j1!==a?Math.min(inf.d1,C[i][b]):Math.min(inf.d2,C[i][b]);
+        delta+=nc-inf.d1;
+      }
+      if(delta<bestDelta){bestDelta=delta;bestMove={type:"swap",out:a,in:b};}
+    }
+    if(f){ /* UFL：純加入 / 純關閉 */
+      for(let b=0;b<m;b++){
+        if(openSet.has(b))continue;
+        let delta=f[b];
+        for(let i=0;i<C.length;i++)delta+=Math.min(info[i].d1,C[i][b])-info[i].d1;
+        if(delta<bestDelta){bestDelta=delta;bestMove={type:"add",in:b};}
+      }
+      if(open.length>1)for(const a of open){
+        let delta=-f[a];
+        for(let i=0;i<C.length;i++)
+          if(info[i].j1===a)delta+=info[i].d2-info[i].d1;
+        if(delta<bestDelta){bestDelta=delta;bestMove={type:"drop",out:a};}
+      }
+    }
+    if(!bestMove)break;
+    if(bestMove.type==="swap")open=open.map(j=>j===bestMove.out?bestMove.in:j);
+    else if(bestMove.type==="add")open.push(bestMove.in);
+    else open=open.filter(j=>j!==bestMove.out);
+    cur=objective(C,open,f); /* 以完整目標值為準，避免增量誤差累積 */
+    history.push({obj:cur,open:open.slice(),
+      move:bestMove.type+(bestMove.out!=null?" -"+bestMove.out:"")+(bestMove.in!=null?" +"+bestMove.in:"")});
+  }
+  return{open,objective:cur,history};
+}
+/* 對偶上升下界（UFL）：維持對偶可行 Σα_i ≤ OPT
+   約束：對每個設施 j，Σ_i max(0,α_i−C[i][j]) ≤ f[j] */
+function dualAscentBound(C,f,order){
+  const n=C.length,m=C[0].length;
+  const alpha=new Array(n).fill(0),slack=f.slice();
+  const idx=order||Array.from({length:n},(_,i)=>i);
+  for(let pass=0;pass<60;pass++){
+    let gain=0;
+    for(const i of idx){
+      /* α_i 最多可抬升 δ = min_j (max(0,C[i][j]−α_i) + slack[j]) */
+      let delta=Infinity;
+      for(let j=0;j<m;j++){
+        const d=Math.max(0,C[i][j]-alpha[i])+slack[j];
+        if(d<delta)delta=d;
+      }
+      if(delta>1e-12){
+        const old=alpha[i];alpha[i]+=delta;gain+=delta;
+        for(let j=0;j<m;j++)
+          slack[j]-=Math.max(0,alpha[i]-C[i][j])-Math.max(0,old-C[i][j]);
+      }
+    }
+    if(gain<1e-10)break;
+  }
+  return{bound:alpha.reduce((s,v)=>s+v,0),alpha,slack};
+}
+/* 多種順序取最佳（每個都合法） */
+function dualBound(C,f){
+  const n=C.length;
+  const byMin=Array.from({length:n},(_,i)=>i)
+    .sort((a,b)=>Math.min(...C[a])-Math.min(...C[b]));
+  const rev=byMin.slice().reverse();
+  let best=dualAscentBound(C,f,null);
+  for(const ord of[byMin,rev]){
+    const r=dualAscentBound(C,f,ord);
+    if(r.bound>best.bound)best=r;
+  }
+  return best;
+}
+/* p-median 的 Lagrangian 下界：max_λ [dualBound(C, λ·1) − λp]，λ 格點搜尋 */
+function lagrangianBoundPMedian(C,p){
+  const m=C[0].length;
+  const nearestSum=C.reduce((s,row)=>s+Math.min(...row),0);
+  const greedyObj=greedyAdd(C,p,null).objective;
+  let best={bound:nearestSum,lambda:0}; /* λ=0 即最近候選點下界 */
+  const lo=Math.max(1e-6,nearestSum/Math.max(1,C.length)*0.05);
+  const hi=Math.max(lo*2,greedyObj);
+  for(let k=0;k<28;k++){
+    const lam=lo*Math.pow(hi/lo,k/27);
+    const f=new Array(m).fill(lam);
+    const b=dualBound(C,f).bound-lam*p;
+    if(b>best.bound)best={bound:b,lambda:lam};
+  }
+  return best;
+}
+/* 精確解：p-median 枚舉組合；UFL 枚舉子集（規模過大回 null） */
+function exactPMedian(C,p){
+  const m=C[0].length;
+  let combos=1;for(let i=0;i<p;i++)combos=combos*(m-i)/(i+1);
+  if(combos>300000)return null;
+  let best=Infinity,bestOpen=null;
+  const idx=Array.from({length:p},(_,i)=>i);
+  for(;;){
+    const o=objective(C,idx,null);
+    if(o<best){best=o;bestOpen=idx.slice();}
+    let i=p-1;while(i>=0&&idx[i]===m-p+i)i--;
+    if(i<0)break;
+    idx[i]++;for(let j=i+1;j<p;j++)idx[j]=idx[j-1]+1;
+  }
+  return{objective:best,open:bestOpen,combos:Math.round(combos)};
+}
+function exactUFL(C,f){
+  const m=C[0].length;
+  if(m>20)return null;
+  let best=Infinity,bestOpen=null;
+  for(let mask=1;mask<(1<<m);mask++){
+    const open=[];let fc=0;
+    for(let j=0;j<m;j++)if(mask>>j&1){open.push(j);fc+=f[j];}
+    if(fc>=best)continue; /* 固定成本已超最佳，剪枝 */
+    const o=objective(C,open,f);
+    if(o<best){best=o;bestOpen=open;}
+  }
+  return{objective:best,open:bestOpen,combos:(1<<m)-1};
+}
+/* 指派統計：負載、覆蓋率、距離 */
+function assignmentStats(inst,D,open,radius){
+  const loads=new Map(open.map(j=>[j,{j,weight:0,count:0,distW:0}]));
+  let totW=0,coverW=0,distW=0,maxD=0;
+  const assign=inst.demand.map((d,i)=>{
+    let bj=open[0],bd=Infinity;
+    for(const j of open)if(D[i][j]<bd){bd=D[i][j];bj=j;}
+    const L=loads.get(bj);L.weight+=d.w;L.count++;L.distW+=d.w*bd;
+    totW+=d.w;distW+=d.w*bd;if(bd>maxD)maxD=bd;
+    if(bd<=radius)coverW+=d.w;
+    return bj;
+  });
+  return{assign,loads:[...loads.values()].sort((a,b)=>b.weight-a.weight),
+    coverage:totW?coverW/totW:0,avgDist:totW?distW/totW:0,maxDist:maxD,totalWeight:totW};
+}
+/* 完整求解：greedy -> swap ->（多起點）-> 下界 -> 精確解 */
+function solve(inst,opts){
+  const{C,D}=costMatrix(inst,opts.rate);
+  const f=opts.model==="ufl"?inst.cand.map(c=>opts.fixedBase*c.fMul):null;
+  const p=opts.model==="ufl"?null:Math.min(opts.p,inst.cand.length);
+  const greedy=greedyAdd(C,p,f);
+  let best=swapLocalSearch(C,greedy.open,f);
+  const restarts=[];
+  if(opts.multiStart){
+    const rng=mulberry32(inst.seed*7919+13);
+    const m=inst.cand.length,tries=14;
+    for(let t=0;t<tries;t++){
+      let start;
+      if(p!=null){
+        const pool=Array.from({length:m},(_,j)=>j),s=[];
+        for(let k=0;k<p;k++)s.push(pool.splice(Math.floor(rng()*pool.length),1)[0]);
+        start=s;
+      }else{
+        start=Array.from({length:m},(_,j)=>j).filter(()=>rng()<0.35);
+        if(!start.length)start=[Math.floor(rng()*m)];
+      }
+      const r=swapLocalSearch(C,start,f);
+      restarts.push(r.objective);
+      if(r.objective<best.objective-1e-9)best=r;
+    }
+  }
+  const lb=f?{bound:dualBound(C,f).bound,lambda:null}:lagrangianBoundPMedian(C,p);
+  const exact=f?(inst.cand.length<=16?exactUFL(C,f):null):exactPMedian(C,p);
+  const stats=assignmentStats(inst,D,best.open,opts.radius);
+  return{C,D,f,p,greedy,best,restarts,lb:lb.bound,lambda:lb.lambda,exact,stats,
+    gap:best.objective>0?(best.objective-lb.bound)/best.objective:0};
+}
+/* ============ UI ============ */
+const $=id=>document.getElementById(id);
+const PALETTE=["#4cc2ff","#ffd166","#7fb069","#ff7b72","#c792ea","#4dd0c4","#f49ac1","#a3d653","#ffb26b","#82aaff","#e6c07a","#6ee7b7"];
+const state={model:"pmedian",inst:null,result:null,opts:null};
+function ctxOf(cv){try{return cv&&cv.getContext?cv.getContext("2d"):null;}catch(e){return null;}}
+const fmt=(x,d=1)=>x==null||!isFinite(x)?"–":x.toLocaleString("zh-Hant",{minimumFractionDigits:d,maximumFractionDigits:d});
+function readOpts(){
+  return{model:state.model,n:+$("inN").value,m:+$("inM").value,p:+$("inP").value,
+    fixedBase:+$("inF").value,rate:+$("inRate").value,radius:+$("inR").value,
+    seed:Math.max(1,Math.floor(+$("inSeed").value)||1),
+    multiStart:$("chkMulti").checked,showLines:$("chkLines").checked};
+}
+function drawMap(){
+  const cv=$("cvMap"),ctx=ctxOf(cv);if(!ctx||!state.inst)return;
+  const inst=state.inst,res=state.result,W=cv.width,H=cv.height,pad=26;
+  const sx=x=>pad+x/100*(W-2*pad),sy=y=>H-pad-y/100*(H-2*pad);
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle="rgba(147,169,188,.14)";ctx.lineWidth=1;
+  for(let g=0;g<=100;g+=20){
+    ctx.beginPath();ctx.moveTo(sx(g),sy(0));ctx.lineTo(sx(g),sy(100));ctx.stroke();
+    ctx.beginPath();ctx.moveTo(sx(0),sy(g));ctx.lineTo(sx(100),sy(g));ctx.stroke();
+  }
+  const open=res.best.open,colorOf=j=>PALETTE[open.indexOf(j)%PALETTE.length];
+  if(state.opts.showLines){
+    ctx.lineWidth=1;
+    inst.demand.forEach((d,i)=>{
+      const j=res.stats.assign[i];
+      ctx.strokeStyle=colorOf(j)+"55";
+      ctx.beginPath();ctx.moveTo(sx(d.x),sy(d.y));ctx.lineTo(sx(inst.cand[j].x),sy(inst.cand[j].y));ctx.stroke();
+    });
+  }
+  inst.demand.forEach((d,i)=>{
+    ctx.fillStyle=colorOf(res.stats.assign[i]);
+    ctx.beginPath();ctx.arc(sx(d.x),sy(d.y),2+Math.sqrt(d.w)*1.7,0,7);ctx.fill();
+  });
+  inst.cand.forEach((c,j)=>{
+    const x=sx(c.x),y=sy(c.y);
+    if(open.includes(j)){
+      ctx.fillStyle=colorOf(j);ctx.strokeStyle="#e8f0f6";ctx.lineWidth=1.6;
+      ctx.beginPath();ctx.moveTo(x,y-11);ctx.lineTo(x+11,y);ctx.lineTo(x,y+11);ctx.lineTo(x-11,y);ctx.closePath();
+      ctx.fill();ctx.stroke();
+      ctx.fillStyle="#06222f";ctx.font="800 11px system-ui";ctx.textAlign="center";
+      ctx.fillText(String(j),x,y+4);
+    }else{
+      ctx.strokeStyle="rgba(232,240,246,.55)";ctx.lineWidth=1.4;
+      ctx.beginPath();ctx.moveTo(x-5,y);ctx.lineTo(x+5,y);ctx.moveTo(x,y-5);ctx.lineTo(x,y+5);ctx.stroke();
+    }
+  });
+  ctx.fillStyle="#93a9bc";ctx.font="12px system-ui";ctx.textAlign="left";
+  ctx.fillText("100 × 100 km（範例資料）seed="+inst.seed,pad,18);
+}
+function drawHist(){
+  const cv=$("cvHist"),ctx=ctxOf(cv);if(!ctx||!state.result)return;
+  const res=state.result,W=cv.width,H=cv.height,pad=44;
+  const pts=[];
+  res.greedy.history.forEach((h,i)=>pts.push({x:i,y:h.obj,label:"G"+(i+1)}));
+  res.best.history.forEach((h,i)=>{if(i>0)pts.push({x:res.greedy.history.length+i-1,y:h.obj,label:"S"+i});});
+  if(!pts.length)return;
+  const ymax=Math.max(...pts.map(p=>p.y),res.lb)*1.04;
+  const ymin=Math.min(...pts.map(p=>p.y),res.lb)*0.96;
+  const X=i=>pad+i/Math.max(1,pts.length-1)*(W-pad-14);
+  const Y=v=>H-30-(v-ymin)/(ymax-ymin)*(H-58);
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle="rgba(255,209,102,.85)";ctx.setLineDash([6,5]);ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(pad,Y(res.lb));ctx.lineTo(W-14,Y(res.lb));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#ffd166";ctx.font="12px system-ui";ctx.textAlign="left";
+  ctx.fillText("下界 LB "+fmt(res.lb,0),pad+4,Y(res.lb)-6);
+  if(res.exact){
+    ctx.strokeStyle="rgba(127,176,105,.9)";ctx.setLineDash([2,4]);
+    ctx.beginPath();ctx.moveTo(pad,Y(res.exact.objective));ctx.lineTo(W-14,Y(res.exact.objective));ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle="#7fb069";ctx.fillText("精確解 "+fmt(res.exact.objective,0),pad+4,Y(res.exact.objective)+16);
+  }
+  ctx.strokeStyle="#4cc2ff";ctx.lineWidth=2.4;ctx.beginPath();
+  pts.forEach((p,i)=>i?ctx.lineTo(X(i),Y(p.y)):ctx.moveTo(X(i),Y(p.y)));ctx.stroke();
+  pts.forEach((p,i)=>{
+    ctx.fillStyle="#4cc2ff";ctx.beginPath();ctx.arc(X(i),Y(p.y),3.4,0,7);ctx.fill();
+    ctx.fillStyle="#93a9bc";ctx.font="10px system-ui";ctx.textAlign="center";
+    ctx.fillText(p.label,X(i),H-14);
+  });
+  ctx.fillStyle="#e8f0f6";ctx.font="12px system-ui";ctx.textAlign="left";
+  ctx.fillText("目標值 "+fmt(pts[0].y,0)+" → "+fmt(pts[pts.length-1].y,0),pad,18);
+}
+function render(regen){
+  const o=readOpts();state.opts=o;
+  $("vN").textContent=o.n;$("vM").textContent=o.m;$("vP").textContent=o.p;
+  $("vF").textContent=o.fixedBase;$("vRate").textContent=o.rate.toFixed(1);$("vR").textContent=o.radius;
+  $("labP").style.opacity=o.model==="ufl"?0.35:1;$("inP").disabled=o.model==="ufl";
+  $("labF").style.opacity=o.model==="ufl"?1:0.35;$("inF").disabled=o.model!=="ufl";
+  if(regen||!state.inst||state.inst.seed!==o.seed||
+     state.inst.demand.length!==o.n||state.inst.cand.length!==o.m)
+    state.inst=genInstance(o.seed,o.n,o.m);
+  const res=solve(state.inst,o);state.result=res;
+  $("instNote").innerHTML="範例資料：seed=<b>"+o.seed+"</b>，需求點 "+o.n+"（總需求量 "+
+    fmt(res.stats.totalWeight,0)+"），候選點 "+o.m+"。同 seed 產生同一張地圖，可重現。";
+  $("kObj").textContent=fmt(res.best.objective,1);
+  $("kLB").textContent=fmt(res.lb,1);
+  $("kLBName").textContent=o.model==="ufl"?"下界 LB（對偶上升）":
+    "下界 LB（Lagrangian λ="+fmt(res.lambda,1)+"）";
+  $("kGap").textContent=(100*res.gap).toFixed(2)+"%";
+  $("kExact").textContent=res.exact?fmt(res.exact.objective,1):"規模過大";
+  $("kOpen").textContent=res.best.open.slice().sort((a,b)=>a-b).join(", ");
+  $("kCover").textContent=(100*res.stats.coverage).toFixed(1)+"%";
+  $("kAvgD").textContent=fmt(res.stats.avgDist,1)+" km";
+  $("kMaxD").textContent=fmt(res.stats.maxDist,1)+" km";
+  const greedyObj=res.greedy.objective;
+  const proven=res.exact&&Math.abs(res.best.objective-res.exact.objective)<1e-6;
+  $("solveNote").innerHTML=
+    "greedy-add 目標 <b>"+fmt(greedyObj,1)+"</b> → swap 改進至 <b>"+fmt(res.best.objective,1)+"</b>"+
+    (o.multiStart?"（含 "+res.restarts.length+" 次隨機重啟）":"")+"。"+
+    (proven?"此解與枚舉精確解相同，<b>已證明全域最佳</b>。":
+      "下界保證：全域最佳值介於 "+fmt(res.lb,1)+" 與 "+fmt(res.best.objective,1)+
+      " 之間，差距至多 "+(100*res.gap).toFixed(2)+"%。")+
+    (o.model==="ufl"?"固定成本合計 "+fmt(res.best.open.reduce((s,j)=>s+res.f[j],0),0)+
+      "，運輸成本 "+fmt(res.best.objective-res.best.open.reduce((s,j)=>s+res.f[j],0),0)+"。":"");
+  $("loadBody").innerHTML=res.stats.loads.map(L=>
+    "<tr><td>設施 "+L.j+"</td><td>"+fmt(L.weight,1)+"</td><td>"+L.count+"</td><td>"+
+    fmt(L.weight?L.distW/L.weight:0,1)+" km</td><td>"+
+    (res.f?fmt(res.f[L.j],0):"—")+"</td></tr>").join("");
+  drawMap();drawHist();
+}
+$("btnPMedian").addEventListener("click",()=>{
+  state.model="pmedian";$("btnPMedian").classList.add("on");$("btnUFL").classList.remove("on");render(false);});
+$("btnUFL").addEventListener("click",()=>{
+  state.model="ufl";$("btnUFL").classList.add("on");$("btnPMedian").classList.remove("on");render(false);});
+["inN","inM","inP","inF","inRate","inR"].forEach(id=>$(id).addEventListener("input",()=>render(false)));
+$("chkLines").addEventListener("change",()=>drawMap());
+$("chkMulti").addEventListener("change",()=>render(false));
+$("btnRegen").addEventListener("click",()=>render(true));
+$("inSeed").addEventListener("change",()=>render(true));
+$("btnRandomSeed").addEventListener("click",()=>{
+  $("inSeed").value=1+Math.floor(Math.random()*999999);render(true);});
+render(true);
+window.__app={mulberry32,genInstance,costMatrix,objective,nearestInfo,greedyAdd,swapLocalSearch,
+  dualAscentBound,dualBound,lagrangianBoundPMedian,exactPMedian,exactUFL,assignmentStats,solve,state,render};
+</script>
+</body>
+</html>
